@@ -185,6 +185,10 @@ tr.bad td{background:var(--chip-bad)}
       <label for="waitSec">Compte à rebours avant la frappe (s)
         <input id="waitSec" type="number" min="0" max="15" value="3">
       </label>
+      <label for="pieces" style="flex-direction:row;align-items:center;gap:10px;color:var(--fg)">
+        <input id="pieces" type="checkbox" style="width:22px;height:22px" checked>
+        Convertir les cartons / box en pièces (ex. 2 box de 6 = 12)
+      </label>
       <button id="btnSave" type="button">Enregistrer</button>
       <span id="saveMsg" class="muted"></span>
     </div>
@@ -233,10 +237,17 @@ function cleanQty(q) {
 function classify(l) {
   const ean = digits(l.ean), int = digits(l.interne);
   const four = String(l.fournisseur ?? "").trim().replace(/;/g, "");
-  const qty = cleanQty(l.qte);
+  let qty = cleanQty(l.qte), conv = "";
+  const par = parseInt(digits(l.par_colis), 10);
+  if (qty && par > 1 && store.get("pieces", "1") === "1") {      // emballages -> pièces
+    const tot = Math.round(parseFloat(qty) * par * 1000) / 1000;
+    conv = `${qty} ${String(l.unite || "emb.").trim()} × ${par} = ${tot} pces`;
+    qty = String(tot);
+  }
   const out = { desc: String(l.designation ?? "").trim(), qty, note: "", flag: !!l.doute,
     codes: [ean, int, norm(four)].filter(Boolean) };
   if (l.note) out.note = String(l.note);
+  if (conv) out.note = (out.note ? out.note + " · " : "") + "converti : " + conv;
   if (!qty) { out.pass = 0; out.note = "quantité illisible"; return out; }
   if (ean && eanOk(ean)) { out.pass = 1; out.kind = "ean"; out.code = ean; return out; }
   if (int.length === 7) { out.pass = 1; out.kind = "int"; out.code = int;
@@ -275,7 +286,9 @@ Pour CHAQUE ligne d'article, relève :
 - "ean" : un code EAN à 13 chiffres s'il figure sur la ligne (chiffres seuls, sans espaces), sinon "".
 - "interne" : un numéro d'article du magasin d'EXACTEMENT 7 chiffres s'il figure sur la ligne, sinon "".
 - "fournisseur" : la référence / le numéro d'article du fournisseur, recopié EXACTEMENT comme imprimé (lettres, chiffres, tirets, points, espaces), sinon "". Ne mets pas ici un EAN ni un numéro à 7 chiffres déjà mis ailleurs.
-- "qte" : la quantité LIVRÉE (colonnes du type Liefermenge, geliefert, Menge, Qté livrée). Si la quantité commandée et livrée diffèrent, prends la livrée. Une correction écrite à la main (chiffre barré et réécrit) remplace l'imprimé. Nombre seul, sans unité.
+- "qte" : la quantité LIVRÉE (colonnes du type Liefermenge, geliefert, Menge, Qté livrée). Si la quantité commandée et livrée diffèrent, prends la livrée. Une correction écrite à la main (chiffre barré et réécrit) remplace l'imprimé. Nombre seul, dans l'unité imprimée sur le bon.
+- "unite" : l'unité de cette quantité telle qu'imprimée (ex. Pce, Stk, Karton, box, colis, VE, SET, GAR), sinon "".
+- "par_colis" : SEULEMENT si la quantité est comptée en emballages (carton, Karton, box, colis, paquet, VE, display, UK) qui contiennent plusieurs pièces vendues séparément, le nombre de pièces par emballage indiqué sur le bon (ex. colonne "Stk/p.VE", "box contenant 8 éléments", "Inhalt 6", "6x"). Sinon "". Laisse "" si la quantité est déjà en pièces (Pce, Stk, St.) ou si l'article lui-même est un lot vendu comme UNE seule unité (SET, GAR, kit, "box de 4 pièces" vendu comme un article).
 - "designation" : la désignation courte de l'article.
 - "doute" : true si un chiffre du code ou de la quantité est difficile à lire, sinon false.
 - "note" : remarque très courte si utile (ex. "quantité corrigée à la main"), sinon "".
@@ -283,7 +296,7 @@ Ignore les lignes qui ne sont pas des articles : en-têtes, totaux, frais de por
 Relève aussi "page" : la numérotation de page si elle est imprimée (ex. "Seite 1 von 3" -> "1/3"), sinon "".
 Relève aussi "bon" : le numéro du bon de livraison (Lieferschein Nr., Bulletin de livraison No), chiffres seuls, sinon "".
 Réponds UNIQUEMENT avec ce JSON, rien d'autre :
-{"page":"1/3","bon":"","lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","designation":"","doute":false,"note":""}]}`;
+{"page":"1/3","bon":"","lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","unite":"","par_colis":"","designation":"","doute":false,"note":""}]}`;
 
 async function askClaude(imgs, promptFn = PROMPT) {
   const key = store.get("key", "");
@@ -614,12 +627,14 @@ $("apiKey").value = store.get("key", "");
 $("model").value = store.get("model", "claude-sonnet-5-5");
 $("enterMs").value = store.get("enterMs", "250");
 $("waitSec").value = store.get("waitSec", "3");
+$("pieces").checked = store.get("pieces", "1") === "1";
 if (!store.get("key", "")) $("settings").open = true;
 $("btnSave").onclick = async () => {
   store.set("key", $("apiKey").value.trim());
   store.set("model", $("model").value);
   store.set("enterMs", String(Math.max(0, Math.min(3000, +$("enterMs").value || 0))));
   store.set("waitSec", String(Math.max(0, Math.min(15, +$("waitSec").value || 0))));
+  store.set("pieces", $("pieces").checked ? "1" : "0");
   let msg = "Enregistré.";
   if (ble.ready) { try { await bleSend(`E${store.get("enterMs")}\nW${store.get("waitSec")}\n`); msg += " Réglages envoyés au Lily."; } catch (e) {} }
   $("saveMsg").textContent = msg; render();
