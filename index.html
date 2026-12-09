@@ -85,6 +85,10 @@ input,select{font:500 1rem var(--f-body);padding:11px 12px;border-radius:8px;bor
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}.bar i{transition:none}}
+.verdict{font:700 1.5rem/1.15 var(--f-disp);letter-spacing:.03em;text-transform:uppercase;padding:14px;border-radius:8px;text-align:center}
+.verdict.ok{background:var(--chip-ok);color:var(--ok)} .verdict.bad{background:var(--chip-bad);color:var(--bad)}
+.verdict small{display:block;font:500 .95rem var(--f-body);text-transform:none;letter-spacing:0;margin-top:4px;color:var(--fg)}
+tr.bad td{background:var(--chip-bad)}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:20;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
 .overlay .panel{width:100%;max-width:640px}
 </style>
@@ -129,7 +133,7 @@ input,select{font:500 1rem var(--f-body);padding:11px 12px;border-radius:8px;bor
   </div>
   <div id="step2" class="step">
     <div class="row" style="justify-content:space-between"><b>Passe 2 · Réf. fournisseur</b><span id="s2n" class="chip c-four"></span></div>
-    <div class="hint">Clique dans la colonne <em>Réf. fournisseur</em> de la ligne suivante, puis appuie sur Continuer.</div>
+    <div id="hint2" class="hint"></div>
     <button id="btnP2" class="primary big" type="button">Continuer</button>
   </div>
   <div id="manualBox" hidden>
@@ -137,6 +141,16 @@ input,select{font:500 1rem var(--f-body);padding:11px 12px;border-radius:8px;bor
     <div class="tablewrap"><table><thead><tr><th>Désignation</th><th style="text-align:right">Qté</th></tr></thead><tbody id="manualRows"></tbody></table></div>
   </div>
   <div id="doneMsg" class="alert ok" hidden></div>
+</section>
+
+<!-- 4. Balance -->
+<section id="secBal" class="panel" hidden>
+  <div class="row" style="justify-content:space-between"><h2>4 · Contrôle de la balance</h2><span id="balCount" class="muted"></span></div>
+  <div class="muted">Après l'encodage, imprime la liste des écarts et photographie-la. Je vérifie si un de ses articles figure sur le bon.</div>
+  <div id="balPages" class="pages"></div>
+  <input id="fileBal" type="file" accept="image/*" capture="environment" hidden>
+  <button id="btnBal" class="primary big" type="button">Scanner la balance</button>
+  <div id="balResult" style="display:flex;flex-direction:column;gap:10px"></div>
 </section>
 
 <!-- Détail -->
@@ -193,7 +207,7 @@ input,select{font:500 1rem var(--f-body);padding:11px 12px;border-radius:8px;bor
 <script>
 "use strict";
 // ------------------------------------------------------------------ état
-const S = { pages: [], phase: 0 }; // phase 0: rien tapé, 1: passe 1 faite, 2: tout fait
+const S = { pages: [], bal: [], phase: 0 }; // phase 0: rien tapé, 1: passe 1 faite, 2: tout fait
 let typing = null; // {pass, n, resolve}
 const $ = id => document.getElementById(id);
 const store = {
@@ -209,6 +223,7 @@ function eanOk(s) {
   return (10 - sum % 10) % 10 === +s[12];
 }
 const digits = v => String(v ?? "").replace(/\D/g, "");
+const norm = v => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 function cleanQty(q) {
   let s = String(q ?? "").trim().replace(",", ".").replace(/[^\d.]/g, "");
   if (s.includes(".")) s = s.replace(/\.0+$/, "").replace(/(\.\d*?)0+$/, "$1");
@@ -219,7 +234,8 @@ function classify(l) {
   const ean = digits(l.ean), int = digits(l.interne);
   const four = String(l.fournisseur ?? "").trim().replace(/;/g, "");
   const qty = cleanQty(l.qte);
-  const out = { desc: String(l.designation ?? "").trim(), qty, note: "", flag: !!l.doute };
+  const out = { desc: String(l.designation ?? "").trim(), qty, note: "", flag: !!l.doute,
+    codes: [ean, int, norm(four)].filter(Boolean) };
   if (l.note) out.note = String(l.note);
   if (!qty) { out.pass = 0; out.note = "quantité illisible"; return out; }
   if (ean && eanOk(ean)) { out.pass = 1; out.kind = "ean"; out.code = ean; return out; }
@@ -265,14 +281,15 @@ Pour CHAQUE ligne d'article, relève :
 - "note" : remarque très courte si utile (ex. "quantité corrigée à la main"), sinon "".
 Ignore les lignes qui ne sont pas des articles : en-têtes, totaux, frais de port, emballages consignés sans code, numéros de lot, poids.
 Relève aussi "page" : la numérotation de page si elle est imprimée (ex. "Seite 1 von 3" -> "1/3"), sinon "".
+Relève aussi "bon" : le numéro du bon de livraison (Lieferschein Nr., Bulletin de livraison No), chiffres seuls, sinon "".
 Réponds UNIQUEMENT avec ce JSON, rien d'autre :
-{"page":"1/3","lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","designation":"","doute":false,"note":""}]}`;
+{"page":"1/3","bon":"","lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","designation":"","doute":false,"note":""}]}`;
 
-async function askClaude(imgs) {
+async function askClaude(imgs, promptFn = PROMPT) {
   const key = store.get("key", "");
   if (!key) throw new Error("Clé API manquante : ouvre Réglages en bas de la page.");
   const content = imgs.map(d => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } }));
-  content.push({ type: "text", text: PROMPT(imgs.length) });
+  content.push({ type: "text", text: promptFn(imgs.length) });
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01",
@@ -310,6 +327,7 @@ $("file").onchange = async (ev) => {
     page.thumb = thumb; render();
     const data = await askClaude(imgs);
     page.pageNo = String(data.page || "").trim();
+    page.bon = digits(data.bon);
     page.lines = data.lignes.map(classify);
     page.status = "ok";
   } catch (e) { page.status = "err"; page.err = e.message || String(e); }
@@ -319,6 +337,100 @@ function pageAction(i, act) {
   if (act === "del") S.pages.splice(i, 1);
   if (act === "redo") { replaceIdx = i; $("file").click(); return; }
   S.phase = 0; render();
+}
+
+// ------------------------------------------------------------------ balance
+const PROMPT_BAL = (n) => `Tu lis une photo d'une liste d'écarts de réception de marchandise (ex. "Liste d'ajustements livraisons en trop/en moins") imprimée par le logiciel d'un magasin suisse.
+${n > 1 ? "La page est envoyée en 2 images : image 1 = haut, image 2 = bas. Elles se chevauchent : un article visible dans les deux ne doit être listé qu'UNE fois.\n" : ""}
+Chaque article peut occuper plusieurs lignes de chiffres. Pour CHAQUE article, relève :
+- "interne" : le numéro d'article du magasin à 7 chiffres (colonne du type "Art. OBI", "Art.-Nr."), sinon "".
+- "ean" : le code EAN à 13 chiffres, sinon "".
+- "fournisseur" : le numéro d'article du fournisseur (colonne du type "NAF", "Lief.-Art.-Nr."), recopié exactement, sinon "".
+- "designation" : la désignation.
+- "cde" : la quantité commandée (Qté cde), nombre seul.
+- "liv" : la quantité livrée / enregistrée (Qté liv.), nombre seul.
+- "ecart" : l'écart en pièces avec son signe (ex. -6 ou 2). Si plusieurs lignes d'écart existent pour l'article, prends celle qui n'est pas nulle.
+Relève aussi "bon" : le numéro du bon de livraison imprimé en en-tête, chiffres seuls, sinon "".
+Réponds UNIQUEMENT avec ce JSON, rien d'autre :
+{"bon":"","lignes":[{"interne":"","ean":"","fournisseur":"","designation":"","cde":"","liv":"","ecart":""}]}`;
+
+const num = v => { const x = parseFloat(String(v ?? "").replace(",", ".").replace(/[^\d.\-]/g, "")); return isNaN(x) ? null : x; };
+const fmt = x => x === null ? "?" : (Math.round(x * 1000) / 1000).toString();
+
+// Une ligne de balance est "ok" si aucun de ses codes n'est sur le bon et que c'est un manque (fournisseur n'a pas livré).
+function checkBalance() {
+  const bonCodes = new Set(allLines().flatMap(l => l.codes || []));
+  const rows = S.bal.filter(b => b.status === "ok").flatMap(b => b.lines).map(l => {
+    const codes = [digits(l.ean), digits(l.interne), norm(l.fournisseur)].filter(Boolean);
+    const ecart = num(l.ecart) ?? ((num(l.liv) ?? 0) - (num(l.cde) ?? 0));
+    const onBon = codes.some(c => bonCodes.has(c));
+    let status = "ok", why = "pas sur le bon : non livré par le fournisseur";
+    if (ecart === 0) { status = "skip"; }
+    else if (onBon) { status = "bad"; why = "figure sur le bon : quantité ou saisie à contrôler"; }
+    else if (ecart > 0) { status = "bad"; why = "en trop et absent du bon : faute de frappe ?"; }
+    if (!codes.length) { status = "bad"; why = "aucun code lisible sur la balance"; }
+    return { code: digits(l.interne) || digits(l.ean) || l.fournisseur || "?", desc: String(l.designation || ""), ecart, status, why };
+  }).filter(r => r.status !== "skip");
+  return rows;
+}
+
+let balReplace = -1;
+$("btnBal").onclick = () => { balReplace = -1; $("fileBal").click(); };
+$("fileBal").onchange = async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = "";
+  if (!f) return;
+  let pg;
+  if (balReplace >= 0) { pg = S.bal[balReplace]; Object.assign(pg, { status: "busy", lines: [], err: "" }); }
+  else { pg = { status: "busy", lines: [], err: "", thumb: "", bon: "" }; S.bal.push(pg); }
+  render();
+  try {
+    const { imgs, thumb } = await prepareImages(f);
+    pg.thumb = thumb; render();
+    const data = await askClaude(imgs, PROMPT_BAL);
+    pg.bon = digits(data.bon); pg.lines = data.lignes; pg.status = "ok";
+  } catch (e) { pg.status = "err"; pg.err = e.message || String(e); }
+  render();
+};
+function balAction(i, act) {
+  if (act === "del") S.bal.splice(i, 1);
+  if (act === "redo") { balReplace = i; $("fileBal").click(); return; }
+  render();
+}
+
+function renderBalance(any) {
+  $("secBal").hidden = !any;
+  if (!any) return;
+  $("balPages").innerHTML = S.bal.map((p, i) => {
+    let t;
+    if (p.status === "busy") t = `<span class="spin"></span> Lecture en cours…`;
+    else if (p.status === "err") t = `<span style="color:var(--bad)">${esc(p.err)}</span>`;
+    else t = `${p.lines.length} articles en écart`;
+    return `<div class="page">${p.thumb ? `<img src="${p.thumb}" alt="">` : `<img alt="">`}
+      <div class="info"><div class="t">Balance ${S.bal.length > 1 ? "page " + (i + 1) : ""}</div><div class="muted">${t}</div></div>
+      <button type="button" data-i="${i}" data-a="redo" ${p.status === "busy" ? "disabled" : ""}>Refaire</button>
+      <button type="button" data-i="${i}" data-a="del" ${p.status === "busy" ? "disabled" : ""}>Retirer</button></div>`;
+  }).join("");
+  $("balPages").querySelectorAll("button").forEach(b => b.onclick = () => balAction(+b.dataset.i, b.dataset.a));
+  $("btnBal").textContent = S.bal.length ? "+ Ajouter une page de balance" : "Scanner la balance";
+  $("balCount").textContent = "";
+
+  const ready = S.bal.length && S.bal.every(b => b.status !== "busy") && S.bal.some(b => b.status === "ok");
+  if (!ready) { $("balResult").innerHTML = ""; return; }
+  const rows = checkBalance();
+  const bad = rows.filter(r => r.status === "bad");
+  const notes = [];
+  const bonNo = (S.pages.find(p => p.bon) || {}).bon, balNo = (S.bal.find(b => b.bon) || {}).bon;
+  if (bonNo && balNo && bonNo !== balNo)
+    notes.push(`<div class="alert bad">Attention : la balance concerne le bon <b>${esc(balNo)}</b>, mais le bon scanné porte le n° <b>${esc(bonNo)}</b>.</div>`);
+  let v;
+  if (!rows.length) v = `<div class="verdict ok">OK<small>Aucun écart sur la balance.</small></div>`;
+  else if (!bad.length) v = `<div class="verdict ok">OK<small>${rows.length} écart${rows.length > 1 ? "s" : ""}, tous absents du bon : le fournisseur ne les a pas livrés.</small></div>`;
+  else v = `<div class="verdict bad">Il y a une couille<small>${bad.length} ligne${bad.length > 1 ? "s" : ""} à vérifier à la main (en rouge).</small></div>`;
+  const table = rows.length ? `<div class="tablewrap"><table><thead><tr><th>Article</th><th style="text-align:right">Écart</th></tr></thead><tbody>${
+    rows.sort((a, b) => (a.status === "bad" ? 0 : 1) - (b.status === "bad" ? 0 : 1)).map(r => `<tr class="${r.status === "bad" ? "bad" : ""}">
+      <td class="code">${esc(r.code)}<div class="desc">${esc(r.desc)} · ${esc(r.why)}</div></td>
+      <td class="q">${esc(fmt(r.ecart))}</td></tr>`).join("")}</tbody></table></div>` : "";
+  $("balResult").innerHTML = notes.join("") + v + table;
 }
 
 // ------------------------------------------------------------------ rendu
@@ -373,10 +485,15 @@ function render() {
   const s1done = S.phase >= 1 || !p1.length, s2done = S.phase >= 2;
   $("step1").className = "step " + (s1done ? "done" : "active");
   $("step2").className = "step " + (s2done ? "done" : (s1done ? "active" : ""));
-  $("btnP1").disabled = busy || !ble.ready || !!typing;
-  $("btnP2").disabled = busy || !ble.ready || !!typing || !s1done;
-  $("btnP1").textContent = S.phase >= 1 ? "Renvoyer la passe 1" : "Envoyer au Lily";
-  $("btnP2").textContent = S.phase >= 2 ? "Renvoyer la passe 2" : "Continuer";
+  $("btnP1").disabled = busy || !!typing;
+  $("btnP2").disabled = busy || !!typing || !s1done;
+  const why = busy ? "Lecture en cours…" : (!ble.ready ? "Connecte d'abord le Lily (en haut)" : "");
+  $("btnP1").textContent = why || (S.phase >= 1 ? "Renvoyer la passe 1" : "Envoyer au Lily");
+  $("btnP2").textContent = why || (S.phase >= 2 ? "Renvoyer la passe 2" : (p1.length ? "Continuer" : "Envoyer au Lily"));
+  $("hint2").innerHTML = p1.length
+    ? "Clique dans la colonne <em>Réf. fournisseur</em> de la ligne suivante, puis appuie sur Continuer."
+    : "Clique dans la colonne <em>Réf. fournisseur</em> de la 1re ligne, puis appuie sur Envoyer.";
+  $("step2").querySelector("b").textContent = p1.length ? "Passe 2 · Réf. fournisseur" : "Réf. fournisseur";
   $("manualBox").hidden = !man.length;
   $("manualRows").innerHTML = man.map(l => `<tr><td>${esc(l.desc || "(sans désignation)")}${l.note ? `<div class="desc">${esc(l.note)}</div>` : ""}</td><td class="q">${esc(l.qty || "?")}</td></tr>`).join("");
   const finished = (S.phase >= 2) || (S.phase >= 1 && !p2.length);
@@ -391,13 +508,28 @@ function render() {
       <td class="q">${esc(l.qty || "?")}</td></tr>`;
   }).join("");
 
+  renderBalance(any && !busy);
+  save();
+
   // bluetooth
   const bb = $("btnBle");
   bb.textContent = ble.ready ? "Lily connecté" : (ble.connecting ? "Connexion…" : "Connecter le Lily");
   bb.className = "pill " + (ble.ready ? "on" : "off");
 }
 
-$("btnReset").onclick = () => { if (typing) return; S.pages = []; S.phase = 0; render(); };
+$("btnReset").onclick = () => { if (typing) return; S.pages = []; S.bal = []; S.phase = 0; render(); };
+
+// le bon en cours survit à un rechargement de la page (Android ferme parfois l'onglet)
+function save() {
+  try {
+    const keep = x => x.status !== "busy";
+    localStorage.setItem("lily.bon", JSON.stringify({ pages: S.pages.filter(keep), bal: S.bal.filter(keep), phase: S.phase }));
+  } catch (e) {}
+}
+try {
+  const o = JSON.parse(localStorage.getItem("lily.bon") || "null");
+  if (o && Array.isArray(o.pages)) { S.pages = o.pages; S.bal = o.bal || []; S.phase = o.phase || 0; }
+} catch (e) {}
 
 // ------------------------------------------------------------------ Bluetooth
 const SVC = "6e400001-b5a3-f393-e0a9-e50e24dcca9e", RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
@@ -472,8 +604,8 @@ async function sendPass(pass) {
     await bleSend("CLR\n" + lines.map(l => `L${l.code};${l.qty}\n`).join("") + "GO\n");
   } catch (e) { finishTyping(false, "Envoi impossible"); bleErr("Envoi au Lily impossible : " + (e.message || e)); }
 }
-$("btnP1").onclick = () => sendPass(1);
-$("btnP2").onclick = () => sendPass(2);
+$("btnP1").onclick = () => ble.ready ? sendPass(1) : bleConnect();
+$("btnP2").onclick = () => ble.ready ? sendPass(2) : bleConnect();
 $("btnStop").onclick = () => { if (ble.rx) ble.rx.writeValueWithoutResponse(enc.encode("STOP\n")).catch(() => bleSend("STOP\n").catch(() => {})); };
 $("btnClose").onclick = () => { $("ov").hidden = true; };
 
