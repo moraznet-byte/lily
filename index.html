@@ -88,7 +88,7 @@ input,select{font:500 1rem var(--f-body);padding:11px 12px;border-radius:8px;bor
 .verdict{font:700 1.5rem/1.15 var(--f-disp);letter-spacing:.03em;text-transform:uppercase;padding:14px;border-radius:8px;text-align:center}
 .verdict.ok{background:var(--chip-ok);color:var(--ok)} .verdict.bad{background:var(--chip-bad);color:var(--bad)}
 .verdict small{display:block;font:500 .95rem var(--f-body);text-transform:none;letter-spacing:0;margin-top:4px;color:var(--fg)}
-tr.bad td{background:var(--chip-bad)}
+tr.bad td{background:var(--chip-bad)} tr.warn td{background:var(--chip-warn)}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:20;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
 .overlay .panel{width:100%;max-width:640px}
 </style>
@@ -392,7 +392,7 @@ function checkBalance() {
     if (hit) {
       const bq = bonQty.get(hit);
       if (liv === null || isNaN(bq)) { r.status = "bad"; r.why = "quantité illisible : compare à la main"; }
-      else if (Math.abs(liv - bq) < 0.001) r.why = `livré ${fmt(liv)} = bon ${fmt(bq)} : livraison partielle`;
+      else if (Math.abs(liv - bq) < 0.001) { r.status = "warn"; r.why = `livraison partielle : commandé ${fmt(cde)}, livré ${fmt(liv)} = bon`; }
       else { r.status = "bad"; r.why = `enregistré ${fmt(liv)} mais le bon dit ${fmt(bq)}`; }
     } else {
       if (liv === null) { r.status = "bad"; r.why = "quantité livrée illisible : compare à la main"; }
@@ -446,17 +446,18 @@ function renderBalance(any) {
   const ready = S.bal.length && S.bal.every(b => b.status !== "busy") && S.bal.some(b => b.status === "ok");
   if (!ready) { $("balResult").innerHTML = ""; return; }
   const rows = checkBalance();
-  const bad = rows.filter(r => r.status === "bad");
+  const bad = rows.filter(r => r.status === "bad"), part = rows.filter(r => r.status === "warn");
+  const partTxt = part.length ? ` Dont ${part.length} livraison${part.length > 1 ? "s" : ""} partielle${part.length > 1 ? "s" : ""} (en orange).` : "";
   const notes = [];
   const bonNo = (S.pages.find(p => p.bon) || {}).bon, balNo = (S.bal.find(b => b.bon) || {}).bon;
   if (bonNo && balNo && !bonNo.endsWith(balNo) && !balNo.endsWith(bonNo))
     notes.push(`<div class="alert bad">Attention : la balance concerne le bon <b>${esc(balNo)}</b>, mais le bon scanné porte le n° <b>${esc(bonNo)}</b>.</div>`);
   let v;
   if (!rows.length) v = `<div class="verdict ok">OK<small>Aucun écart sur la balance.</small></div>`;
-  else if (!bad.length) v = `<div class="verdict ok">OK<small>${rows.length} écart${rows.length > 1 ? "s" : ""}, tous conformes au bon (non livrés ou livraisons partielles).</small></div>`;
-  else v = `<div class="verdict bad">Il y a une couille<small>${bad.length} ligne${bad.length > 1 ? "s" : ""} à vérifier à la main (en rouge).</small></div>`;
+  else if (!bad.length) v = `<div class="verdict ok">OK<small>${rows.length} écart${rows.length > 1 ? "s" : ""}, tous conformes au bon.${partTxt}</small></div>`;
+  else v = `<div class="verdict bad">Il y a une couille<small>${bad.length} ligne${bad.length > 1 ? "s" : ""} à vérifier à la main (en rouge).${partTxt}</small></div>`;
   const table = rows.length ? `<div class="tablewrap"><table><thead><tr><th>Article</th><th style="text-align:right">Écart</th></tr></thead><tbody>${
-    rows.sort((a, b) => (a.status === "bad" ? 0 : 1) - (b.status === "bad" ? 0 : 1)).map(r => `<tr class="${r.status === "bad" ? "bad" : ""}">
+    rows.sort((a, b) => ({ bad: 0, warn: 1, ok: 2 }[a.status]) - ({ bad: 0, warn: 1, ok: 2 }[b.status])).map(r => `<tr class="${r.status === "ok" ? "" : r.status}">
       <td class="code">${esc(r.code)}<div class="desc">${esc(r.desc)} · ${esc(r.why)}</div></td>
       <td class="q">${esc(fmt(r.ecart))}</td></tr>`).join("")}</tbody></table></div>` : "";
   $("balResult").innerHTML = notes.join("") + v + table;
