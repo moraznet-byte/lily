@@ -361,7 +361,7 @@ Chaque article peut occuper plusieurs lignes de chiffres. Pour CHAQUE article, r
 - "fournisseur" : le numéro d'article du fournisseur (colonne du type "NAF", "Lief.-Art.-Nr."), recopié exactement, sinon "".
 - "designation" : la désignation.
 - "cde" : la quantité commandée (Qté cde), nombre seul.
-- "liv" : la quantité livrée / enregistrée (Qté liv.), nombre seul.
+- "liv" : la quantité livrée / enregistrée à la réception (colonne du type "Qté liv."), nombre seul. Ne la confonds pas avec la quantité annoncée par le fournisseur (Qté avis) ni avec les échantillons.
 - "ecart" : l'écart en pièces avec son signe (ex. -6 ou 2). Si plusieurs lignes d'écart existent pour l'article, prends celle qui n'est pas nulle.
 Relève aussi "bon" : le numéro du bon de livraison imprimé en en-tête, chiffres seuls, sinon "".
 Réponds UNIQUEMENT avec ce JSON, rien d'autre :
@@ -370,21 +370,37 @@ Réponds UNIQUEMENT avec ce JSON, rien d'autre :
 const num = v => { const x = parseFloat(String(v ?? "").replace(",", ".").replace(/[^\d.\-]/g, "")); return isNaN(x) ? null : x; };
 const fmt = x => x === null ? "?" : (Math.round(x * 1000) / 1000).toString();
 
-// Une ligne de balance est "ok" si aucun de ses codes n'est sur le bon et que c'est un manque (fournisseur n'a pas livré).
+// Contrôle croisé balance / bon :
+//  - article sur le bon : OK si la qté livrée de la balance = qté du bon (livraison partielle normale), sinon rouge
+//  - article absent du bon : OK si rien n'a été enregistré (non livré), sinon rouge
 function checkBalance() {
-  const bonCodes = new Set(allLines().flatMap(l => l.codes || []));
-  const rows = S.bal.filter(b => b.status === "ok").flatMap(b => b.lines).map(l => {
+  const bonQty = new Map();                       // code -> quantité totale sur le bon
+  for (const l of allLines()) {
+    const q = num(l.qty);
+    for (const c of new Set(l.codes || [])) bonQty.set(c, (bonQty.get(c) || 0) + (q ?? NaN));
+  }
+  return S.bal.filter(b => b.status === "ok").flatMap(b => b.lines).map(l => {
     const codes = [digits(l.ean), digits(l.interne), norm(l.fournisseur)].filter(Boolean);
-    const ecart = num(l.ecart) ?? ((num(l.liv) ?? 0) - (num(l.cde) ?? 0));
-    const onBon = codes.some(c => bonCodes.has(c));
-    let status = "ok", why = "pas sur le bon : non livré par le fournisseur";
-    if (ecart === 0) { status = "skip"; }
-    else if (onBon) { status = "bad"; why = "figure sur le bon : quantité ou saisie à contrôler"; }
-    else if (ecart > 0) { status = "bad"; why = "en trop et absent du bon : faute de frappe ?"; }
-    if (!codes.length) { status = "bad"; why = "aucun code lisible sur la balance"; }
-    return { code: digits(l.interne) || digits(l.ean) || l.fournisseur || "?", desc: String(l.designation || ""), ecart, status, why };
-  }).filter(r => r.status !== "skip");
-  return rows;
+    const cde = num(l.cde), ec = num(l.ecart);
+    let liv = num(l.liv);
+    if (liv === null && cde !== null && ec !== null) liv = cde + ec;
+    const ecart = ec ?? (liv !== null && cde !== null ? liv - cde : null);
+    const hit = codes.find(c => bonQty.has(c));
+    const r = { code: digits(l.interne) || digits(l.ean) || l.fournisseur || "?", desc: String(l.designation || ""),
+      ecart, cde, liv, bon: hit ? bonQty.get(hit) : null, status: "ok", why: "" };
+    if (!codes.length) { r.status = "bad"; r.why = "aucun code lisible sur la balance"; return r; }
+    if (hit) {
+      const bq = bonQty.get(hit);
+      if (liv === null || isNaN(bq)) { r.status = "bad"; r.why = "quantité illisible : compare à la main"; }
+      else if (Math.abs(liv - bq) < 0.001) r.why = `livré ${fmt(liv)} = bon ${fmt(bq)} : livraison partielle`;
+      else { r.status = "bad"; r.why = `enregistré ${fmt(liv)} mais le bon dit ${fmt(bq)}`; }
+    } else {
+      if (liv === null) { r.status = "bad"; r.why = "quantité livrée illisible : compare à la main"; }
+      else if (Math.abs(liv) < 0.001) r.why = "pas sur le bon : non livré par le fournisseur";
+      else { r.status = "bad"; r.why = `enregistré ${fmt(liv)} mais absent du bon : faute de frappe ?`; }
+    }
+    return r;
+  }).filter(r => !(r.ecart === 0 && r.status === "ok"));
 }
 
 let balReplace = -1;
@@ -433,11 +449,11 @@ function renderBalance(any) {
   const bad = rows.filter(r => r.status === "bad");
   const notes = [];
   const bonNo = (S.pages.find(p => p.bon) || {}).bon, balNo = (S.bal.find(b => b.bon) || {}).bon;
-  if (bonNo && balNo && bonNo !== balNo)
+  if (bonNo && balNo && !bonNo.endsWith(balNo) && !balNo.endsWith(bonNo))
     notes.push(`<div class="alert bad">Attention : la balance concerne le bon <b>${esc(balNo)}</b>, mais le bon scanné porte le n° <b>${esc(bonNo)}</b>.</div>`);
   let v;
   if (!rows.length) v = `<div class="verdict ok">OK<small>Aucun écart sur la balance.</small></div>`;
-  else if (!bad.length) v = `<div class="verdict ok">OK<small>${rows.length} écart${rows.length > 1 ? "s" : ""}, tous absents du bon : le fournisseur ne les a pas livrés.</small></div>`;
+  else if (!bad.length) v = `<div class="verdict ok">OK<small>${rows.length} écart${rows.length > 1 ? "s" : ""}, tous conformes au bon (non livrés ou livraisons partielles).</small></div>`;
   else v = `<div class="verdict bad">Il y a une couille<small>${bad.length} ligne${bad.length > 1 ? "s" : ""} à vérifier à la main (en rouge).</small></div>`;
   const table = rows.length ? `<div class="tablewrap"><table><thead><tr><th>Article</th><th style="text-align:right">Écart</th></tr></thead><tbody>${
     rows.sort((a, b) => (a.status === "bad" ? 0 : 1) - (b.status === "bad" ? 0 : 1)).map(r => `<tr class="${r.status === "bad" ? "bad" : ""}">
