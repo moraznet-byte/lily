@@ -355,7 +355,8 @@ function pageAction(i, act) {
 // ------------------------------------------------------------------ balance
 const PROMPT_BAL = (n) => `Tu lis une photo d'une liste d'écarts de réception de marchandise (ex. "Liste d'ajustements livraisons en trop/en moins") imprimée par le logiciel d'un magasin suisse.
 ${n > 1 ? "La page est envoyée en 2 images : image 1 = haut, image 2 = bas. Elles se chevauchent : un article visible dans les deux ne doit être listé qu'UNE fois.\n" : ""}
-Chaque article peut occuper plusieurs lignes de chiffres. Pour CHAQUE article, relève :
+Chaque article occupe souvent 3 lignes de chiffres : la 1re ligne = "Qté avis", la 2e = "Qté cde", la 3e = échantillons. Prends la quantité commandée, la quantité livrée et l'écart sur la 2e ligne (celle de "Qté cde"). Liste chaque article UNE seule fois.
+Pour CHAQUE article, relève :
 - "interne" : le numéro d'article du magasin à 7 chiffres (colonne du type "Art. OBI", "Art.-Nr."), sinon "".
 - "ean" : le code EAN à 13 chiffres, sinon "".
 - "fournisseur" : le numéro d'article du fournisseur (colonne du type "NAF", "Lief.-Art.-Nr."), recopié exactement, sinon "".
@@ -363,7 +364,7 @@ Chaque article peut occuper plusieurs lignes de chiffres. Pour CHAQUE article, r
 - "cde" : la quantité commandée (Qté cde), nombre seul.
 - "liv" : la quantité livrée / enregistrée à la réception (colonne du type "Qté liv."), nombre seul. Ne la confonds pas avec la quantité annoncée par le fournisseur (Qté avis) ni avec les échantillons.
 - "ecart" : l'écart en pièces avec son signe (ex. -6 ou 2). Si plusieurs lignes d'écart existent pour l'article, prends celle qui n'est pas nulle.
-Relève aussi "bon" : le numéro du bon de livraison imprimé en en-tête, chiffres seuls, sinon "".
+Relève aussi "bon" : le numéro imprimé juste après "Bon de livraison no." dans l'en-tête, chiffres seuls (PAS le "No EM", PAS le numéro de fournisseur), sinon "".
 Réponds UNIQUEMENT avec ce JSON, rien d'autre :
 {"bon":"","lignes":[{"interne":"","ean":"","fournisseur":"","designation":"","cde":"","liv":"","ecart":""}]}`;
 
@@ -400,7 +401,8 @@ function checkBalance() {
       else { r.status = "bad"; r.why = `enregistré ${fmt(liv)} mais absent du bon : faute de frappe ?`; }
     }
     return r;
-  }).filter(r => !(r.ecart === 0 && r.status === "ok"));
+  }).filter(r => !(r.ecart === 0 && r.status === "ok"))
+    .filter((r, i, all) => all.findIndex(o => o.code === r.code && o.ecart === r.ecart) === i);
 }
 
 let balReplace = -1;
