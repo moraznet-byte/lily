@@ -295,8 +295,9 @@ Pour CHAQUE ligne d'article, relève :
 Ignore les lignes qui ne sont pas des articles : en-têtes, totaux, frais de port, emballages consignés sans code, numéros de lot, poids.
 Relève aussi "page" : la numérotation de page si elle est imprimée (ex. "Seite 1 von 3" -> "1/3"), sinon "".
 Relève aussi "bon" : le numéro du bon de livraison (Lieferschein Nr., Bulletin de livraison No), chiffres seuls, sinon "".
+Relève aussi "numeros" : la liste de TOUS les numéros de document imprimés sur la page (bon de livraison, Lieferschein, facture / Rechnung, commande / Auftrag, référence de commande, numéro d'expédition, numéro sous un code-barres…), chiffres seuls, sans les numéros de téléphone, les codes d'articles ni les dates.
 Réponds UNIQUEMENT avec ce JSON, rien d'autre :
-{"page":"1/3","bon":"","lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","unite":"","par_colis":"","designation":"","doute":false,"note":""}]}`;
+{"page":"1/3","bon":"","numeros":[],"lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","unite":"","par_colis":"","designation":"","doute":false,"note":""}]}`;
 
 async function askClaude(imgs, promptFn = PROMPT) {
   const key = store.get("key", "");
@@ -341,6 +342,7 @@ $("file").onchange = async (ev) => {
     const data = await askClaude(imgs);
     page.pageNo = String(data.page || "").trim();
     page.bon = digits(data.bon);
+    page.nums = [page.bon, ...(Array.isArray(data.numeros) ? data.numeros : [])].map(digits).filter(n => n.length >= 4);
     page.lines = data.lignes.map(classify);
     page.status = "ok";
   } catch (e) { page.status = "err"; page.err = e.message || String(e); }
@@ -451,9 +453,11 @@ function renderBalance(any) {
   const bad = rows.filter(r => r.status === "bad"), part = rows.filter(r => r.status === "warn");
   const partTxt = part.length ? ` Dont ${part.length} livraison${part.length > 1 ? "s" : ""} partielle${part.length > 1 ? "s" : ""} (en orange).` : "";
   const notes = [];
-  const bonNo = (S.pages.find(p => p.bon) || {}).bon, balNo = (S.bal.find(b => b.bon) || {}).bon;
-  if (bonNo && balNo && !bonNo.endsWith(balNo) && !balNo.endsWith(bonNo))
-    notes.push(`<div class="alert bad">Attention : la balance concerne le bon <b>${esc(balNo)}</b>, mais le bon scanné porte le n° <b>${esc(bonNo)}</b>.</div>`);
+  // le n° de la balance doit se retrouver parmi les numéros relevés sur le bon (bon, Lieferschein, facture, commande…)
+  const bonNums = [...new Set(S.pages.flatMap(p => p.nums || (p.bon ? [p.bon] : [])))];
+  const balNo = (S.bal.find(b => b.bon) || {}).bon;
+  if (balNo && bonNums.length && !bonNums.some(n => n.endsWith(balNo) || balNo.endsWith(n)))
+    notes.push(`<div class="alert">Le n° <b>${esc(balNo)}</b> de la balance n'apparaît pas sur le bon scanné (${bonNums.slice(0, 4).map(esc).join(", ")}). Vérifie que c'est bien la balance de ce bon.</div>`);
   let v;
   if (!rows.length) v = `<div class="verdict ok">OK<small>Aucun écart sur la balance.</small></div>`;
   else if (!bad.length) v = `<div class="verdict ok">OK<small>${rows.length} écart${rows.length > 1 ? "s" : ""}, tous conformes au bon.${partTxt}</small></div>`;
