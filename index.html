@@ -284,9 +284,9 @@ const PROMPT = (n) => `Tu lis une photo de bon de livraison (Lieferschein / bull
 ${n > 1 ? "La page est envoyée en 2 images : image 1 = haut de la page, image 2 = bas. Elles se chevauchent : une ligne visible dans les deux ne doit être listée qu'UNE fois.\n" : ""}
 Pour CHAQUE ligne d'article, relève :
 - "ean" : un code EAN à 13 chiffres s'il figure sur la ligne (chiffres seuls, sans espaces), sinon "".
-- "interne" : un numéro d'article du magasin d'EXACTEMENT 7 chiffres s'il figure sur la ligne, sinon "".
+- "interne" : un numéro d'article du magasin d'EXACTEMENT 7 chiffres s'il figure sur la ligne (souvent intitulé "Référence article client", "No article du client", "Ihre Art.-Nr.", parfois imprimé juste sous un code-barres), sinon "".
 - "fournisseur" : la référence / le numéro d'article du fournisseur, recopié EXACTEMENT comme imprimé (lettres, chiffres, tirets, points, espaces), sinon "". Ne mets pas ici un EAN ni un numéro à 7 chiffres déjà mis ailleurs.
-- "qte" : la quantité LIVRÉE (colonnes du type Liefermenge, geliefert, Menge, Qté livrée). Si la quantité commandée et livrée diffèrent, prends la livrée. Une correction écrite à la main (chiffre barré et réécrit) remplace l'imprimé. Nombre seul, dans l'unité imprimée sur le bon.
+- "qte" : la quantité LIVRÉE (colonnes du type Liefermenge, geliefert, Menge, Qté livrée). Si la quantité commandée et livrée diffèrent, prends la livrée. Garde les décimales si elle en a (ex. 3,750 M2 -> "3,750"). Une correction écrite à la main (chiffre barré et réécrit) remplace l'imprimé. Nombre seul, dans l'unité imprimée sur le bon.
 - "unite" : l'unité de cette quantité telle qu'imprimée (ex. Pce, Stk, Karton, box, colis, VE, SET, GAR), sinon "".
 - "par_colis" : SEULEMENT si la quantité est comptée en emballages (carton, Karton, box, colis, paquet, VE, display, UK) qui contiennent plusieurs pièces vendues séparément, le nombre de pièces par emballage indiqué sur le bon (ex. colonne "Stk/p.VE", "box contenant 8 éléments", "Inhalt 6", "6x"). Sinon "". Laisse "" si la quantité est déjà en pièces (Pce, Stk, St.) ou si l'article lui-même est un lot vendu comme UNE seule unité (SET, GAR, kit, "box de 4 pièces" vendu comme un article).
 - "designation" : la désignation courte de l'article.
