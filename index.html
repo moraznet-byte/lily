@@ -347,7 +347,18 @@ async function askClaude(imgs, promptFn = PROMPT) {
 
 // ------------------------------------------------------------------ pages
 let replaceIdx = -1;
-$("btnPhoto").onclick = () => { replaceIdx = -1; $("file").click(); };
+// Un bon déjà encodé (ou vieux de plus de 3 h) encore en mémoire : proposer de l'effacer avant d'en commencer un autre,
+// sinon ses lignes seraient retapées avec celles du nouveau bon.
+$("btnPhoto").onclick = () => {
+  const old = S.pages.length && (S.phase >= 1 || Date.now() - (S.ts || 0) > 3 * 3600 * 1000);
+  if (old) {
+    const n = allLines().length;
+    if (confirm(`Un bon précédent est encore en mémoire (${n} lignes${S.phase >= 1 ? ", déjà tapées" : ""}).\n\nOK = l'effacer et commencer un nouveau bon\nAnnuler = ajouter cette page au bon en cours`)) {
+      S.pages = []; S.bal = []; S.phase = 0; render();
+    }
+  }
+  replaceIdx = -1; $("file").click();
+};
 $("file").onchange = async (ev) => {
   const f = ev.target.files[0]; ev.target.value = "";
   if (!f) return;
@@ -363,7 +374,7 @@ $("file").onchange = async (ev) => {
     page.bon = digits(data.bon);
     page.nums = [page.bon, ...(Array.isArray(data.numeros) ? data.numeros : [])].map(digits).filter(n => n.length >= 4);
     page.lines = data.lignes.map(classify);
-    page.status = "ok";
+    page.status = "ok"; S.ts = Date.now();
   } catch (e) { page.status = "err"; page.err = e.message || String(e); }
   render();
 };
@@ -595,12 +606,12 @@ $("btnReset").onclick = () => { if (typing) return; S.pages = []; S.bal = []; S.
 function save() {
   try {
     const keep = x => x.status !== "busy";
-    localStorage.setItem("lily.bon", JSON.stringify({ pages: S.pages.filter(keep), bal: S.bal.filter(keep), phase: S.phase }));
+    localStorage.setItem("lily.bon", JSON.stringify({ pages: S.pages.filter(keep), bal: S.bal.filter(keep), phase: S.phase, ts: S.ts || 0 }));
   } catch (e) {}
 }
 try {
   const o = JSON.parse(localStorage.getItem("lily.bon") || "null");
-  if (o && Array.isArray(o.pages)) { S.pages = o.pages; S.bal = o.bal || []; S.phase = o.phase || 0; }
+  if (o && Array.isArray(o.pages)) { S.pages = o.pages; S.bal = o.bal || []; S.phase = o.phase || 0; S.ts = o.ts || 0; }
 } catch (e) {}
 
 // ------------------------------------------------------------------ Bluetooth
