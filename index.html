@@ -392,6 +392,11 @@ function checkBalance() {
     const r = { code: digits(l.interne) || digits(l.ean) || l.fournisseur || "?", desc: String(l.designation || ""),
       ecart, cde, liv, bon: hit ? bonQty.get(hit) : null, status: "ok", why: "" };
     if (!codes.length) { r.status = "bad"; r.why = "aucun code lisible sur la balance"; return r; }
+    // garde-fou : sur la balance, écart = livré - commandé. Sinon la ligne a été mal lue (colonnes ou lignes mélangées).
+    if (cde !== null && num(l.liv) !== null && ec !== null && Math.abs(num(l.liv) - cde - ec) > 0.01) {
+      r.status = "bad"; r.why = `lecture de la balance incohérente (cdé ${fmt(cde)}, livré ${fmt(num(l.liv))}, écart ${fmt(ec)}) : compare à la main`;
+      return r;
+    }
     if (hit) {
       const bq = bonQty.get(hit);
       if (liv === null || isNaN(bq)) { r.status = "bad"; r.why = "quantité illisible : compare à la main"; }
