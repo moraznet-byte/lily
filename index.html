@@ -366,9 +366,12 @@ Pour CHAQUE article, relève :
 - "cde" : la quantité commandée (Qté cde), nombre seul.
 - "liv" : la quantité livrée / enregistrée à la réception (colonne du type "Qté liv."), nombre seul. Ne la confonds pas avec la quantité annoncée par le fournisseur (Qté avis) ni avec les échantillons.
 - "ecart" : l'écart en pièces avec son signe (ex. -6 ou 2). Si plusieurs lignes d'écart existent pour l'article, prends celle qui n'est pas nulle.
+- "pl" : la valeur de la colonne "PL-QTÉ" sur la même ligne que "Qté cde" (souvent 0.000), nombre seul.
+- "coche" : true si une coche (√ ou ✓) figure dans la dernière colonne ("Ü") pour cet article, sinon false.
+L'imprimante coupe parfois la première colonne : si le numéro "Art. OBI" ou l'EAN est incomplet, recopie seulement les chiffres visibles (la fin du numéro), sans rien inventer.
 Relève aussi "bon" : le numéro imprimé juste après "Bon de livraison no." dans l'en-tête, chiffres seuls (PAS le "No EM", PAS le numéro de fournisseur), sinon "".
 Réponds UNIQUEMENT avec ce JSON, rien d'autre :
-{"bon":"","lignes":[{"interne":"","ean":"","fournisseur":"","designation":"","cde":"","liv":"","ecart":""}]}`;
+{"bon":"","lignes":[{"interne":"","ean":"","fournisseur":"","designation":"","cde":"","liv":"","ecart":"","pl":"","coche":false}]}`;
 
 const num = v => { const x = parseFloat(String(v ?? "").replace(",", ".").replace(/[^\d.\-]/g, "")); return isNaN(x) ? null : x; };
 const fmt = x => x === null ? "?" : (Math.round(x * 1000) / 1000).toString();
@@ -388,18 +391,26 @@ function checkBalance() {
     let liv = num(l.liv);
     if (liv === null && cde !== null && ec !== null) liv = cde + ec;
     const ecart = ec ?? (liv !== null && cde !== null ? liv - cde : null);
-    const hit = codes.find(c => bonQty.has(c));
+    // correspondance exacte, sinon par la fin du numéro (colonne coupée à l'impression), si elle ne désigne qu'un seul article du bon
+    let hit = codes.find(c => bonQty.has(c));
+    if (!hit) for (const c of codes.filter(c => /^\d{4,12}$/.test(c))) {
+      const m = [...bonQty.keys()].filter(k => /^\d+$/.test(k) && k.length > c.length && k.endsWith(c));
+      if (m.length === 1) { hit = m[0]; break; }
+    }
     const r = { code: digits(l.interne) || digits(l.ean) || l.fournisseur || "?", desc: String(l.designation || ""),
       ecart, cde, liv, bon: hit ? bonQty.get(hit) : null, status: "ok", why: "" };
     if (!codes.length) { r.status = "bad"; r.why = "aucun code lisible sur la balance"; return r; }
-    // garde-fou : sur la balance, écart = livré - commandé. Sinon la ligne a été mal lue (colonnes ou lignes mélangées).
-    if (cde !== null && num(l.liv) !== null && ec !== null && Math.abs(num(l.liv) - cde - ec) > 0.01) {
+    // garde-fou : sur la balance OBI, écart = livré - commandé + PL-QTÉ (surplus enregistré, coché en colonne Ü).
+    // Si ça ne colle pas, la ligne a été mal lue (colonnes ou lignes mélangées).
+    const pl = num(l.pl) ?? 0;
+    if (cde !== null && num(l.liv) !== null && ec !== null && Math.abs(num(l.liv) - cde + pl - ec) > 0.01) {
       r.status = "bad"; r.why = `lecture de la balance incohérente (cdé ${fmt(cde)}, livré ${fmt(num(l.liv))}, écart ${fmt(ec)}) : compare à la main`;
       return r;
     }
     if (hit) {
       const bq = bonQty.get(hit);
       if (liv === null || isNaN(bq)) { r.status = "bad"; r.why = "quantité illisible : compare à la main"; }
+      else if (Math.abs(liv - bq) < 0.001 && pl > 0.001) { r.status = "warn"; r.why = `livré ${fmt(liv)} = bon, mais surplus de ${fmt(pl)} compté par le système : vérifie l'unité (paquet, plaque, m²…)`; }
       else if (Math.abs(liv - bq) < 0.001) { r.status = "warn"; r.why = `livraison partielle : commandé ${fmt(cde)}, livré ${fmt(liv)} = bon`; }
       else { r.status = "bad"; r.why = `enregistré ${fmt(liv)} mais le bon dit ${fmt(bq)}`; }
     } else {
