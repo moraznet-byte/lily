@@ -376,6 +376,7 @@ function pageAction(i, act) {
 // ------------------------------------------------------------------ balance
 const PROMPT_BAL = (n) => `Tu lis une photo d'une liste d'écarts de réception de marchandise (ex. "Liste d'ajustements livraisons en trop/en moins") imprimée par le logiciel d'un magasin suisse.
 ${n > 1 ? "La page est envoyée en 2 images : image 1 = haut, image 2 = bas. Elles se chevauchent : un article visible dans les deux ne doit être listé qu'UNE fois.\n" : ""}
+La photo peut être prise de biais : suis l'inclinaison des lignes, une colonne de droite peut paraître décalée vers le haut ou le bas par rapport au nom de l'article. Pour chaque article, vérifie que écart = livré - commandé + PL-QTÉ ; si ce n'est pas le cas, tu as pris une valeur sur la mauvaise ligne.
 Chaque article occupe souvent 3 lignes de chiffres : la 1re ligne = "Qté avis", la 2e = "Qté cde", la 3e = échantillons. Prends la quantité commandée, la quantité livrée et l'écart sur la 2e ligne (celle de "Qté cde"). Liste chaque article UNE seule fois.
 Pour CHAQUE article, relève :
 - "interne" : le numéro d'article du magasin à 7 chiffres (colonne du type "Art. OBI", "Art.-Nr."), sinon "".
