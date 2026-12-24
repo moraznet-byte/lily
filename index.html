@@ -244,7 +244,7 @@ function classify(l) {
     conv = `${qty} ${String(l.unite || "emb.").trim()} × ${par} = ${tot} pces`;
     qty = String(tot);
   }
-  const out = { desc: String(l.designation ?? "").trim(), qty, note: "", flag: !!l.doute,
+  const out = { raw: l, suite: !!l.suite, desc: String(l.designation ?? "").trim(), qty, note: "", flag: !!l.doute,
     codes: [ean, int, norm(four)].filter(Boolean) };
   if (l.note) out.note = String(l.note);
   if (conv) out.note = (out.note ? out.note + " · " : "") + "converti : " + conv;
@@ -258,7 +258,23 @@ function classify(l) {
   if (four) out.note = "réf. avec caractères spéciaux : " + four;
   out.pass = 0; out.kind = "man"; return out;
 }
-function allLines() { return S.pages.filter(p => p.status === "ok").flatMap(p => p.lines); }
+// Assemble les pages dans l'ordre. Un numéro client isolé en haut de page (suite: true) est rattaché
+// au dernier article de la page précédente s'il n'avait pas de numéro interne.
+function allLines() {
+  const out = [];
+  for (const p of S.pages.filter(p => p.status === "ok")) {
+    p.lines.forEach((l, i) => {
+      const prev = out[out.length - 1];
+      if (l.suite && i === 0 && prev && prev.raw && !digits(prev.raw.interne)) {
+        out[out.length - 1] = classify({ ...prev.raw, interne: l.raw.interne, ean: prev.raw.ean || l.raw.ean,
+          note: [prev.raw.note, "n° client lu sur la page suivante"].filter(Boolean).join(" · ") });
+      } else if (l.suite) {
+        out.push({ ...l, pass: 0, kind: "man", note: "n° client sans article (suite de page) : vérifie à la main" });
+      } else out.push(l);
+    });
+  }
+  return out;
+}
 
 // ------------------------------------------------------------------ image
 async function prepareImages(file) {
@@ -293,11 +309,14 @@ Pour CHAQUE ligne d'article, relève :
 - "doute" : true si un chiffre du code ou de la quantité est difficile à lire, sinon false.
 - "note" : remarque très courte si utile (ex. "quantité corrigée à la main"), sinon "".
 Ignore les lignes qui ne sont pas des articles : en-têtes, totaux, frais de port, emballages consignés sans code, numéros de lot, poids.
+ATTENTION à la disposition : chez certains fournisseurs, le numéro d'article client est imprimé SOUS l'article, après sa désignation et ses quantités (souvent sous un code-barres, précédé de "No article du client") : il appartient à l'article AU-DESSUS de lui, jamais à l'article suivant.
+Si la page COMMENCE par un numéro d'article client isolé (la fin d'un article commencé sur la page précédente), renvoie-le en première ligne avec "suite": true, ce numéro dans "interne" et "qte": "".
+Si le DERNIER article de la page n'a pas son numéro client sur cette page (il est en haut de la page suivante), renvoie-le quand même, avec "interne": "".
 Relève aussi "page" : la numérotation de page si elle est imprimée (ex. "Seite 1 von 3" -> "1/3"), sinon "".
 Relève aussi "bon" : le numéro du bon de livraison (Lieferschein Nr., Bulletin de livraison No), chiffres seuls, sinon "".
 Relève aussi "numeros" : la liste de TOUS les numéros de document imprimés sur la page (bon de livraison, Lieferschein, facture / Rechnung, commande / Auftrag, référence de commande, numéro d'expédition, numéro sous un code-barres…), chiffres seuls, sans les numéros de téléphone, les codes d'articles ni les dates.
 Réponds UNIQUEMENT avec ce JSON, rien d'autre :
-{"page":"1/3","bon":"","numeros":[],"lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","unite":"","par_colis":"","designation":"","doute":false,"note":""}]}`;
+{"page":"1/3","bon":"","numeros":[],"lignes":[{"ean":"","interne":"","fournisseur":"","qte":"","unite":"","par_colis":"","designation":"","doute":false,"note":"","suite":false}]}`;
 
 async function askClaude(imgs, promptFn = PROMPT) {
   const key = store.get("key", "");
