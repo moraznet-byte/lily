@@ -151,6 +151,8 @@ tr.bad td{background:var(--chip-bad)} tr.warn td{background:var(--chip-warn)}
   <input id="fileBal" type="file" accept="image/*" capture="environment" hidden>
   <button id="btnBal" class="primary big" type="button">Scanner la balance</button>
   <div id="balResult" style="display:flex;flex-direction:column;gap:10px"></div>
+  <button id="btnCopy" type="button">Copier le résultat (pour le coller dans Claude)</button>
+  <span id="copyMsg" class="muted"></span>
 </section>
 
 <!-- Détail -->
@@ -515,6 +517,28 @@ function renderBalance(any) {
       <td class="q">${esc(fmt(r.ecart))}</td></tr>`).join("")}</tbody></table></div>` : "";
   $("balResult").innerHTML = notes.join("") + v + table;
 }
+
+// ------------------------------------------------------------------ copier le bon + la balance en texte
+function summaryText() {
+  const L = allLines();
+  const nums = [...new Set(S.pages.flatMap(p => p.nums || (p.bon ? [p.bon] : [])))].join(", ");
+  let t = `BON n° ${nums || "?"} (${S.pages.length} page(s), ${L.length} lignes lues, frappe : ${S.phase >= 2 ? "tout tapé" : S.phase >= 1 ? "passe 1 tapée" : "pas encore tapé"})\n`;
+  t += L.map(l => `- ${l.code || "(sans code)"} | qté ${l.qty || "?"} | ${l.pass === 1 ? "passe 1" : l.pass === 2 ? "passe 2" : "à la main"} | ${l.desc}${l.note ? " | " + l.note : ""}`).join("\n");
+  const balOk = S.bal.filter(b => b.status === "ok");
+  if (balOk.length) {
+    t += `\n\nBALANCE n° ${(balOk.find(b => b.bon) || {}).bon || "?"} - verdict de la page :\n`;
+    t += checkBalance().map(r => `- ${r.code} | cdé ${fmt(r.cde)} | livré ${fmt(r.liv)} | écart ${fmt(r.ecart)} | ${r.status === "bad" ? "ROUGE" : r.status === "warn" ? "orange" : "ok"} : ${r.why}`).join("\n") || "(aucun écart)";
+  }
+  return t;
+}
+$("btnCopy").onclick = async () => {
+  const t = summaryText();
+  try { await navigator.clipboard.writeText(t); $("copyMsg").textContent = "Copié : colle-le dans la conversation avec Claude."; }
+  catch (e) {                                                       // repli : sélectionner le texte à la main
+    $("copyMsg").innerHTML = `<textarea readonly style="width:100%;min-height:160px">${esc(t)}</textarea>`;
+    const ta = $("copyMsg").querySelector("textarea"); ta.focus(); ta.select();
+  }
+};
 
 // ------------------------------------------------------------------ rendu
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
