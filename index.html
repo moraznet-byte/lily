@@ -151,6 +151,7 @@ tr.bad td{background:var(--chip-bad)} tr.warn td{background:var(--chip-warn)}
   <input id="fileBal" type="file" accept="image/*" capture="environment" hidden>
   <button id="btnBal" class="primary big" type="button">Scanner la balance</button>
   <div id="balResult" style="display:flex;flex-direction:column;gap:10px"></div>
+  <button id="btnCopyErr" class="primary big" type="button" hidden>Copier les erreurs</button>
   <button id="btnCopy" type="button">Copier le résultat (pour le coller dans Claude)</button>
   <span id="copyMsg" class="muted"></span>
 </section>
@@ -497,7 +498,7 @@ function renderBalance(any) {
   $("balCount").textContent = "";
 
   const ready = S.bal.length && S.bal.every(b => b.status !== "busy") && S.bal.some(b => b.status === "ok");
-  if (!ready) { $("balResult").innerHTML = ""; return; }
+  if (!ready) { $("balResult").innerHTML = ""; $("btnCopyErr").hidden = true; return; }
   const rows = checkBalance();
   const bad = rows.filter(r => r.status === "bad"), part = rows.filter(r => r.status === "warn");
   const partTxt = part.length ? ` Dont ${part.length} livraison${part.length > 1 ? "s" : ""} partielle${part.length > 1 ? "s" : ""} (en orange).` : "";
@@ -516,6 +517,7 @@ function renderBalance(any) {
       <td class="code">${esc(r.code)}<div class="desc">${esc(r.desc)} · ${esc(r.why)}</div></td>
       <td class="q">${esc(fmt(r.ecart))}</td></tr>`).join("")}</tbody></table></div>` : "";
   $("balResult").innerHTML = notes.join("") + v + table;
+  $("btnCopyErr").hidden = !bad.length;
 }
 
 // ------------------------------------------------------------------ copier le bon + la balance en texte
@@ -531,6 +533,25 @@ function summaryText() {
   }
   return t;
 }
+// seulement les lignes en rouge, avec ce que la page avait lu sur le bon pour le même article
+function errorsText() {
+  const L = allLines();
+  const bad = checkBalance().filter(r => r.status === "bad");
+  const balNo = (S.bal.find(b => b.bon) || {}).bon || "?";
+  return `IL Y A UNE COUILLE - balance n° ${balNo}, ${bad.length} ligne(s) en rouge :\n` + bad.map(r => {
+    const b = L.find(l => (l.codes || []).some(c => c === r.code || c.endsWith(r.code)));
+    return `- ${r.code} ${r.desc} | balance : cdé ${fmt(r.cde)}, livré ${fmt(r.liv)}, écart ${fmt(r.ecart)} | ${r.why}` +
+      `\n  lu sur le bon : ${b ? `code tapé ${b.code || "(aucun)"}, qté ${b.qty || "?"}, ${b.pass === 1 ? "passe 1" : b.pass === 2 ? "passe 2" : "à la main"}${b.note ? ", " + b.note : ""}` : "article introuvable dans les lignes lues"}`;
+  }).join("\n");
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); $("copyMsg").textContent = "Copié : colle-le dans la conversation avec Claude."; }
+  catch (e) {
+    $("copyMsg").innerHTML = `<textarea readonly style="width:100%;min-height:160px">${esc(t)}</textarea>`;
+    const ta = $("copyMsg").querySelector("textarea"); ta.focus(); ta.select();
+  }
+}
+$("btnCopyErr").onclick = () => copyText(errorsText());
 $("btnCopy").onclick = async () => {
   const t = summaryText();
   try { await navigator.clipboard.writeText(t); $("copyMsg").textContent = "Copié : colle-le dans la conversation avec Claude."; }
